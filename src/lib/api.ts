@@ -1,7 +1,9 @@
 import type {
   ApiRoutes,
+  CreateTransactionRequestBody,
   GetTransactionsSummaryRequestQuery,
   ListTransactionsRequestQuery,
+  UpdateTransactionRequestBody,
 } from '@duhnny/whatsapp-cashbook-api'
 
 import { API_BASE_URL } from './env'
@@ -10,6 +12,9 @@ type MethodKey<Path extends keyof ApiRoutes> = keyof ApiRoutes[Path] & string
 
 type RouteQuery<Path extends keyof ApiRoutes, Method extends MethodKey<Path>> =
   ApiRoutes[Path][Method] extends { query: infer Q } ? Q : never
+
+type RouteParams<Path extends keyof ApiRoutes, Method extends MethodKey<Path>> =
+  ApiRoutes[Path][Method] extends { params: infer P } ? P : never
 
 type RouteBody<Path extends keyof ApiRoutes, Method extends MethodKey<Path>> =
   ApiRoutes[Path][Method] extends { body: infer B } ? B : never
@@ -66,17 +71,26 @@ async function callApi<Path extends keyof ApiRoutes, Method extends MethodKey<Pa
   path: Path,
   options: {
     method: Method
+    params?: RouteParams<Path, Method>
     body?: RouteBody<Path, Method>
     query?: RouteQuery<Path, Method>
     token: string | null
   },
 ): Promise<ApiResponse<Path, Method>> {
+  let resolvedPath = path as string
+
+  if (options.params) {
+    for (const [key, value] of Object.entries(options.params)) {
+      resolvedPath = resolvedPath.replace(`:${key}`, String(value))
+    }
+  }
+
   const query = options.query ? encodeQuery(options.query as Record<string, unknown>) : ''
 
-  const response = await fetch(`${API_BASE_URL}${path}${query}`, {
+  const response = await fetch(`${API_BASE_URL}${resolvedPath}${query}`, {
     method: options.method,
     headers: {
-      'Content-Type': 'application/json',
+      ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}),
     },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -129,5 +143,48 @@ export const listTransactions = (token: string | null, query: ListTransactionsRe
 export const getUserWhatsappVerification = (token: string | null) =>
   callApi('/auth/whatsapp-verification', {
     method: 'GET',
+    token,
+  })
+
+/**
+ * POST /transactions
+ *
+ * Creates a new transaction. `timestamp` is optional — when omitted the backend
+ * uses the current time.
+ */
+export const createTransaction = (token: string | null, body: CreateTransactionRequestBody) =>
+  callApi('/transactions', {
+    method: 'POST',
+    body,
+    token,
+  })
+
+/**
+ * PUT /transactions/:id
+ *
+ * Updates a transaction. All body fields are optional — send only what changed.
+ * The `id` is sent as a URL path parameter.
+ */
+export const updateTransaction = (
+  token: string | null,
+  { id, body }: { id: number; body: UpdateTransactionRequestBody },
+) =>
+  callApi('/transactions/:id', {
+    method: 'PUT',
+    params: { id },
+    body,
+    token,
+  })
+
+/**
+ * DELETE /transactions/:id
+ *
+ * Deletes a transaction. Returns `{ success: true, message }`.
+ * The `id` is sent as a URL path parameter.
+ */
+export const deleteTransaction = (token: string | null, { id }: { id: number }) =>
+  callApi('/transactions/:id', {
+    method: 'DELETE',
+    params: { id },
     token,
   })

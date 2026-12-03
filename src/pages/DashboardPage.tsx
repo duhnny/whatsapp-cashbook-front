@@ -3,18 +3,29 @@ import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth, useClerk, useUser } from '@clerk/react'
 
 import type {
+  CreateTransactionRequestBody,
   GetTransactionsSummaryResponseBody,
   ListTransactionsResponseBody,
+  UpdateTransactionRequestBody,
 } from '@duhnny/whatsapp-cashbook-api'
 
 import { Loading } from '../components/Loading'
 import FilterBar from '../components/dashboard/FilterBar'
 import CategoryDonut, { type DonutSlice } from '../components/dashboard/CategoryDonut'
 import MonthlySpendChart, { type MonthRow } from '../components/dashboard/MonthlySpendChart'
-import TransactionsTable, { type TransactionRow } from '../components/dashboard/TransactionsTable'
-import { getTransactionsSummary, listTransactions } from '../lib/api'
+import TransactionsTable, {
+  type EditFormValues,
+  type TransactionRow,
+} from '../components/dashboard/TransactionsTable'
+import {
+  createTransaction,
+  deleteTransaction,
+  getTransactionsSummary,
+  listTransactions,
+  updateTransaction,
+} from '../lib/api'
 import { CATEGORY_LABELS, type Category } from '../lib/categories'
-import { formatCompactCurrency, formatCurrency } from '../lib/format'
+import { formatCompactCurrency, formatCurrency, formatDateTimeLocal, formatDateTimeWithOffset } from '../lib/format'
 import { clearOnboarding } from '../lib/onboarding'
 import { intervalLabel, parseFilters, toApiQuery, toSearchParams } from '../lib/filters'
 
@@ -39,6 +50,23 @@ export default function DashboardPage() {
   const [summary, setSummary] = useState<LoadState<SummaryData>>({ loading: true, error: false })
   const [transactions, setTransactions] = useState<LoadState<TransactionsData>>({ loading: true, error: false })
   const [nonce, setNonce] = useState(0)
+
+  // Create transaction form
+  const [showCreateForm, setShowCreateForm] = useState(false)
+  const [createForm, setCreateForm] = useState<{ description: string; amount: string; category: Category; timestamp: string }>(() => ({
+    description: '',
+    amount: '',
+    category: 'groceries',
+    timestamp: formatDateTimeLocal(),
+  }))
+  const [creating, setCreating] = useState(false)
+
+  // Edit transaction
+  const [editingId, setEditingId] = useState<number | null>(null)
+  const [editForm, setEditForm] = useState<EditFormValues | null>(null)
+
+  // Delete transaction
+  const [deletingId, setDeletingId] = useState<number | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -95,6 +123,97 @@ export default function DashboardPage() {
       ? filters.categories.filter((item) => item !== category)
       : [...filters.categories, category]
     setSearchParams(toSearchParams({ ...filters, categories }))
+  }
+
+  const handleCreateTransaction = async () => {
+    const amount = Number(createForm.amount)
+    if (!createForm.description.trim() || !Number.isFinite(amount)) {
+      return
+    }
+
+    setCreating(true)
+    try {
+      const token = await getToken()
+      const body: CreateTransactionRequestBody = {
+        description: createForm.description.trim(),
+        amount,
+        category: createForm.category,
+        timestamp: formatDateTimeWithOffset(createForm.timestamp),
+      }
+      const { status, body: response } = await createTransaction(token, body)
+
+      if (status === 200 && response._tag === 'ok') {
+        setCreateForm({ description: '', amount: '', category: 'groceries', timestamp: formatDateTimeLocal() })
+        setShowCreateForm(false)
+        setNonce((n) => n + 1)
+      }
+    } catch {
+      // Error handled by the API layer; UI stays as-is so the user can retry.
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  const handleEdit = (id: number) => {
+    const row = tableRows.find((r) => r.id === id)
+    if (row) {
+      setEditForm({
+        description: row.description,
+        amount: String(row.amount),
+        category: row.category,
+      })
+    }
+    setEditingId(id)
+  }
+
+  const handleSaveEdit = async (id: number, values: EditFormValues) => {
+    const amount = Number(values.amount)
+    if (!Number.isFinite(amount)) {
+      return
+    }
+
+    try {
+      const token = await getToken()
+      const body: UpdateTransactionRequestBody = {
+        description: values.description.trim(),
+        amount,
+        category: values.category,
+      }
+      const { status } = await updateTransaction(token, { id, body })
+
+      if (status === 200) {
+        setEditingId(null)
+        setEditForm(null)
+        setNonce((n) => n + 1)
+      }
+    } catch {
+      // Stay in edit mode so the user can fix and retry.
+    }
+  }
+
+  const handleCancelEdit = () => {
+    setEditingId(null)
+    setEditForm(null)
+  }
+
+  const handleDeleteTransaction = async (id: number) => {
+    if (!window.confirm('Delete this transaction?')) {
+      return
+    }
+
+    setDeletingId(id)
+    try {
+      const token = await getToken()
+      const { status } = await deleteTransaction(token, { id })
+
+      if (status === 200) {
+        setNonce((n) => n + 1)
+      }
+    } catch {
+      // Stay as-is so the user can retry.
+    } finally {
+      setDeletingId(null)
+    }
   }
 
   const spentByPeriod = useMemo(
@@ -246,12 +365,111 @@ export default function DashboardPage() {
 
             <section className="overflow-hidden rounded-xl border border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
               <div className="border-b border-neutral-200 px-6 py-4 dark:border-neutral-800">
-                <h3 className="text-sm font-medium text-neutral-900 dark:text-white">Transactions</h3>
-                <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                  {transactions.data?.length ?? 0} in {intervalLabel(filters).toLowerCase()} · newest first
-                </p>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-medium text-neutral-900 dark:text-white">Transactions</h3>
+                    <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                      {transactions.data?.length ?? 0} in {intervalLabel(filters).toLowerCase()} · newest first
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateForm((prev) => !prev)}
+                    className="rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                  >
+                    {showCreateForm ? 'Hide form' : 'New transaction'}
+                  </button>
+                </div>
               </div>
-              <TransactionsTable rows={tableRows} />
+
+              {showCreateForm && (
+                <div className="border-t border-neutral-200 px-6 py-4 dark:border-neutral-800">
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      void handleCreateTransaction()
+                    }}
+                    className="grid gap-3 sm:grid-cols-4 items-end"
+                  >
+                    <div className="col-span-4 sm:col-span-2">
+                      <label className="block text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-1">
+                        Description
+                      </label>
+                      <input
+                        name="description"
+                        value={createForm.description}
+                        onChange={(e) => setCreateForm((prev) => ({ ...prev, description: e.target.value }))}
+                        placeholder="e.g. Mercado Central"
+                        className="w-full border border-neutral-300 rounded px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:border-neutral-800 dark:border-neutral-700 dark:bg-neutral-800 dark:text-white dark:focus:border-neutral-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-1">
+                        Amount (R$)
+                      </label>
+                      <input
+                        name="amount"
+                        type="number"
+                        step="0.01"
+                        value={createForm.amount}
+                        onChange={(e) => setCreateForm((prev) => ({ ...prev, amount: e.target.value }))}
+                        placeholder="0.00"
+                        className="w-full border border-neutral-300 rounded px-3 py-2 text-sm text-neutral-900 text-right focus:outline-none focus:border-neutral-800 dark:border-neutral-700 dark:bg-neutral-800 dark:text-white dark:focus:border-neutral-200"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-1">
+                        Category
+                      </label>
+                      <select
+                        name="category"
+                        value={createForm.category}
+                        onChange={(e) => setCreateForm((prev) => ({ ...prev, category: e.target.value as Category }))}
+                        className="w-full border border-neutral-300 rounded px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:border-neutral-800 dark:border-neutral-700 dark:bg-neutral-800 dark:text-white dark:focus:border-neutral-200"
+                      >
+                        {Object.entries(CATEGORY_LABELS).map(([key, label]) => (
+                          <option key={key} value={key as Category}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-1">
+                        Date &amp; time
+                      </label>
+                      <input
+                        name="timestamp"
+                        type="datetime-local"
+                        value={createForm.timestamp}
+                        onChange={(e) => setCreateForm((prev) => ({ ...prev, timestamp: e.target.value }))}
+                        className="w-full border border-neutral-300 rounded px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:border-neutral-800 dark:border-neutral-700 dark:bg-neutral-800 dark:text-white dark:focus:border-neutral-200"
+                      />
+                    </div>
+                    <div className="col-span-4 sm:col-span-1">
+                      <button
+                        type="submit"
+                        disabled={creating}
+                        className="w-full rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-neutral-700 disabled:opacity-50 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-200"
+                      >
+                        {creating ? 'Creating…' : 'Add transaction'}
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+
+              <TransactionsTable
+                rows={tableRows}
+                editingId={editingId}
+                editForm={editForm}
+                onEditFormChange={setEditForm}
+                onEdit={handleEdit}
+                onSaveEdit={handleSaveEdit}
+                onCancelEdit={handleCancelEdit}
+                onDelete={handleDeleteTransaction}
+                isDeleting={deletingId}
+              />
             </section>
           </div>
         )}
