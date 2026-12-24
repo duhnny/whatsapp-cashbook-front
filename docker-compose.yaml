@@ -1,0 +1,8 @@
+services:
+  cashbook:
+    image: localhost/whatsapp-cashbook-front
+    build:
+      context: .
+      dockerfile: ./Dockerfile
+    ports:
+      - 5173:80
