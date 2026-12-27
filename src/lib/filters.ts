@@ -10,6 +10,8 @@ export type DashboardFilters = {
   start?: string
   end?: string
   categories: Category[]
+  /** null = all accounts (no query param), [] = none selected, otherwise the selected ids */
+  accounts: number[] | null
 }
 
 const PRESETS: ReadonlyArray<IntervalPreset> = ['this week', 'this month', 'past week', 'past month']
@@ -26,11 +28,17 @@ export function parseFilters(params: URLSearchParams): DashboardFilters {
         ? (when as IntervalPreset)
         : 'this month'
 
+  // Absent param = all accounts; a present-but-empty `accounts=` means none selected.
+  const accounts = params.has('accounts')
+    ? params.getAll('accounts').map(Number).filter((id) => Number.isInteger(id) && id > 0)
+    : null
+
   return {
     preset,
     start: preset === 'custom' ? start ?? undefined : undefined,
     end: preset === 'custom' ? end ?? undefined : undefined,
     categories: params.getAll('categories').filter(isCategory),
+    accounts,
   }
 }
 
@@ -46,6 +54,14 @@ export function toSearchParams(filters: DashboardFilters): URLSearchParams {
 
   filters.categories.forEach((category) => params.append('categories', category))
 
+  if (filters.accounts !== null) {
+    if (filters.accounts.length === 0) {
+      params.set('accounts', '')
+    } else {
+      filters.accounts.forEach((id) => params.append('accounts', String(id)))
+    }
+  }
+
   return params
 }
 
@@ -54,6 +70,10 @@ export function toApiQuery(filters: DashboardFilters): GetTransactionsSummaryReq
 
   if (filters.categories.length > 0) {
     query.categories = filters.categories
+  }
+
+  if (filters.accounts !== null) {
+    query.financialAccounts = filters.accounts
   }
 
   if (filters.preset === 'custom') {

@@ -1,9 +1,11 @@
 import { CATEGORY_LABELS, type Category } from '../../lib/categories'
 import { formatDate, formatSignedCurrency } from '../../lib/format'
 import { useChartTheme } from '../../lib/chartTheme'
+import type { AccountOption } from './AccountFilter'
 
 export interface TransactionRow {
   id: number
+  financialAccountId: number
   description: string
   amount: number
   category: Category
@@ -14,10 +16,12 @@ export interface EditFormValues {
   description: string
   amount: string
   category: Category
+  financialAccountId: number
 }
 
 interface TransactionsTableProps {
   rows: TransactionRow[]
+  accounts: AccountOption[]
   editingId: number | null
   editForm: EditFormValues | null
   onEditFormChange: (values: EditFormValues) => void
@@ -32,6 +36,7 @@ interface TransactionsTableProps {
 // is readable here without color or hover.
 export default function TransactionsTable({
   rows,
+  accounts,
   editingId,
   editForm,
   onEditFormChange,
@@ -42,6 +47,7 @@ export default function TransactionsTable({
   isDeleting,
 }: TransactionsTableProps) {
   const { colors } = useChartTheme()
+  const accountName = (id: number) => accounts.find((account) => account.id === id)?.name ?? '—'
 
   if (rows.length === 0) {
     return (
@@ -66,6 +72,9 @@ export default function TransactionsTable({
             </th>
             <th scope="col" className="px-6 py-3 font-medium">
               Category
+            </th>
+            <th scope="col" className="px-6 py-3 font-medium">
+              Account
             </th>
             <th scope="col" className="px-6 py-3 text-right font-medium">
               Amount
@@ -115,6 +124,22 @@ export default function TransactionsTable({
                       </select>
                     </td>
                     <td className="px-6 py-3">
+                      <select
+                        value={form.financialAccountId}
+                        aria-label="Financial account"
+                        onChange={(e) =>
+                          onEditFormChange({ ...form, financialAccountId: Number(e.target.value) })
+                        }
+                        className="border border-neutral-300 rounded px-2 py-1 text-sm text-neutral-900 focus:outline-none focus:border-neutral-800 dark:border-neutral-700 dark:bg-neutral-800 dark:text-white dark:focus:border-neutral-200"
+                      >
+                        {accounts.map((account) => (
+                          <option key={account.id} value={account.id}>
+                            {account.name}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="px-6 py-3">
                       <input
                         type="number"
                         step="0.01"
@@ -133,6 +158,7 @@ export default function TransactionsTable({
                             description: form.description,
                             amount: String(amount),
                             category: form.category,
+                            financialAccountId: form.financialAccountId,
                           })
                         }}
                         disabled={isDeleting === row.id}
@@ -167,6 +193,9 @@ export default function TransactionsTable({
                         />
                         <span className="text-neutral-700 dark:text-neutral-300">{CATEGORY_LABELS[row.category]}</span>
                       </span>
+                    </td>
+                    <td className="max-w-[24ch] truncate whitespace-nowrap px-6 py-3 text-neutral-600 dark:text-neutral-300">
+                      {accountName(row.financialAccountId)}
                     </td>
                     <td
                       className={`whitespace-nowrap px-6 py-3 text-right tabular-nums ${

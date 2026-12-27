@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth, useClerk, useUser } from '@clerk/react'
 
 import type {
   CreateTransactionRequestBody,
   GetTransactionsSummaryResponseBody,
+  ListFinancialAccountsResponseBody,
   ListTransactionsResponseBody,
   UpdateTransactionRequestBody,
 } from '@duhnny/whatsapp-cashbook-api'
@@ -21,16 +22,17 @@ import {
   createTransaction,
   deleteTransaction,
   getTransactionsSummary,
+  listFinancialAccounts,
   listTransactions,
   updateTransaction,
 } from '../lib/api'
 import { CATEGORY_LABELS, type Category } from '../lib/categories'
 import { formatCompactCurrency, formatCurrency, formatDateTimeLocal, formatDateTimeWithOffset } from '../lib/format'
-import { clearOnboarding } from '../lib/onboarding'
 import { intervalLabel, parseFilters, toApiQuery, toSearchParams } from '../lib/filters'
 
 type SummaryData = Extract<GetTransactionsSummaryResponseBody, { _tag: 'ok' }>['value']
 type TransactionsData = Extract<ListTransactionsResponseBody, { _tag: 'ok' }>['value']
+type AccountsData = Extract<ListFinancialAccountsResponseBody, { _tag: 'ok' }>['value']
 
 type LoadState<T> = { data?: T; loading: boolean; error: boolean }
 
@@ -49,15 +51,23 @@ export default function DashboardPage() {
 
   const [summary, setSummary] = useState<LoadState<SummaryData>>({ loading: true, error: false })
   const [transactions, setTransactions] = useState<LoadState<TransactionsData>>({ loading: true, error: false })
+  const [accounts, setAccounts] = useState<LoadState<AccountsData>>({ loading: true, error: false })
   const [nonce, setNonce] = useState(0)
 
   // Create transaction form
   const [showCreateForm, setShowCreateForm] = useState(false)
-  const [createForm, setCreateForm] = useState<{ description: string; amount: string; category: Category; timestamp: string }>(() => ({
+  const [createForm, setCreateForm] = useState<{
+    description: string
+    amount: string
+    category: Category
+    timestamp: string
+    financialAccountId: number | null
+  }>(() => ({
     description: '',
     amount: '',
     category: 'groceries',
     timestamp: formatDateTimeLocal(),
+    financialAccountId: null,
   }))
   const [creating, setCreating] = useState(false)
 
@@ -74,6 +84,7 @@ export default function DashboardPage() {
     void Promise.resolve().then(async () => {
       setSummary((state) => ({ ...state, loading: true, error: false }))
       setTransactions((state) => ({ ...state, loading: true, error: false }))
+      setAccounts((state) => ({ ...state, loading: true, error: false }))
 
       const token = await getToken()
       if (cancelled) {
@@ -81,16 +92,17 @@ export default function DashboardPage() {
       }
 
       const query = toApiQuery(filters)
-      const [summaryResponse, listResponse] = await Promise.all([
+      const [summaryResponse, listResponse, accountsResponse] = await Promise.all([
         getTransactionsSummary(token, query),
         listTransactions(token, query),
+        listFinancialAccounts(token),
       ])
 
       if (cancelled) {
         return
       }
 
-      const authFailed = [summaryResponse, listResponse].some(
+      const authFailed = [summaryResponse, listResponse, accountsResponse].some(
         (response) =>
           response.body._tag === 'err' &&
           (response.body.error._tag === 'Unauthenticated' || response.body.error._tag === 'MalformedJWT'),
@@ -99,6 +111,17 @@ export default function DashboardPage() {
         await clerk.signOut()
         navigate('/sign-in')
         return
+      }
+
+      // Drop account ids from the URL that no longer exist (deleted accounts),
+      // otherwise the backend would answer Forbidden for the stale filter.
+      if (accountsResponse.body._tag === 'ok' && filters.accounts !== null) {
+        const validIds = new Set(accountsResponse.body.value.map((account) => account.id))
+        const pruned = filters.accounts.filter((id) => validIds.has(id))
+        if (pruned.length !== filters.accounts.length) {
+          setSearchParams(toSearchParams({ ...filters, accounts: pruned }), { replace: true })
+          return
+        }
       }
 
       setSummary(
@@ -111,12 +134,17 @@ export default function DashboardPage() {
           ? { loading: false, error: true }
           : { data: listResponse.body.value, loading: false, error: false },
       )
+      setAccounts(
+        accountsResponse.body._tag === 'err'
+          ? { loading: false, error: true }
+          : { data: accountsResponse.body.value, loading: false, error: false },
+      )
     })
 
     return () => {
       cancelled = true
     }
-  }, [filters, getToken, clerk, navigate, nonce])
+  }, [filters, getToken, clerk, navigate, nonce, setSearchParams])
 
   const toggleCategory = (category: Category) => {
     const categories = filters.categories.includes(category)
@@ -125,9 +153,17 @@ export default function DashboardPage() {
     setSearchParams(toSearchParams({ ...filters, categories }))
   }
 
+  const accountList = useMemo(() => accounts.data ?? [], [accounts.data])
+  // A single selected account in the filter is the most likely target; fall back
+  // to the first account when the filter is "all" or empty.
+  const defaultCreateAccountId =
+    filters.accounts !== null && filters.accounts.length === 1 ? filters.accounts[0] : (accountList[0]?.id ?? null)
+  const selectedCreateAccountId = createForm.financialAccountId ?? defaultCreateAccountId
+
   const handleCreateTransaction = async () => {
     const amount = Number(createForm.amount)
-    if (!createForm.description.trim() || !Number.isFinite(amount)) {
+    const financialAccountId = selectedCreateAccountId
+    if (!createForm.description.trim() || !Number.isFinite(amount) || financialAccountId === null) {
       return
     }
 
@@ -135,6 +171,7 @@ export default function DashboardPage() {
     try {
       const token = await getToken()
       const body: CreateTransactionRequestBody = {
+        financialAccountId,
         description: createForm.description.trim(),
         amount,
         category: createForm.category,
@@ -143,7 +180,13 @@ export default function DashboardPage() {
       const { status, body: response } = await createTransaction(token, body)
 
       if (status === 200 && response._tag === 'ok') {
-        setCreateForm({ description: '', amount: '', category: 'groceries', timestamp: formatDateTimeLocal() })
+        setCreateForm({
+          description: '',
+          amount: '',
+          category: 'groceries',
+          timestamp: formatDateTimeLocal(),
+          financialAccountId: null,
+        })
         setShowCreateForm(false)
         setNonce((n) => n + 1)
       }
@@ -161,6 +204,7 @@ export default function DashboardPage() {
         description: row.description,
         amount: String(row.amount),
         category: row.category,
+        financialAccountId: row.financialAccountId,
       })
     }
     setEditingId(id)
@@ -178,6 +222,7 @@ export default function DashboardPage() {
         description: values.description.trim(),
         amount,
         category: values.category,
+        financialAccountId: values.financialAccountId,
       }
       const { status } = await updateTransaction(token, { id, body })
 
@@ -263,6 +308,19 @@ export default function DashboardPage() {
     [transactions.data],
   )
 
+  const selectedAccounts = filters.accounts
+  let balanceSubtitle = 'All time, all financial accounts'
+  if (selectedAccounts !== null) {
+    if (selectedAccounts.length === 0) {
+      balanceSubtitle = 'No financial accounts selected'
+    } else if (selectedAccounts.length === 1) {
+      const account = accountList.find((item) => item.id === selectedAccounts[0])
+      balanceSubtitle = `All time, ${account?.name ?? '1 financial account'}`
+    } else {
+      balanceSubtitle = `All time, ${selectedAccounts.length} financial accounts`
+    }
+  }
+
   if (!isLoaded) {
     return <Loading />
   }
@@ -275,28 +333,11 @@ export default function DashboardPage() {
     return <Loading />
   }
 
-  const handleSignOut = async () => {
-    clearOnboarding()
-    await clerk.signOut()
-  }
-
   const failed = summary.error || transactions.error
   const pending = summary.loading || transactions.loading
 
   return (
-    <div className="min-h-svh bg-neutral-50 dark:bg-neutral-950">
-      <header className="flex items-center justify-between border-b border-neutral-200 px-6 py-4 dark:border-neutral-800">
-        <h1 className="text-lg font-semibold text-neutral-900 dark:text-white">WhatsApp Cashbook</h1>
-        <button
-          type="button"
-          onClick={() => void handleSignOut()}
-          className="rounded-lg border border-neutral-300 px-3 py-1.5 text-sm font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
-        >
-          Sign out
-        </button>
-      </header>
-
-      <main className="mx-auto max-w-6xl space-y-6 p-6">
+    <div className="space-y-6">
         <div>
           <p className="text-sm text-neutral-500 dark:text-neutral-400">Dashboard</p>
           <h2 className="text-2xl font-semibold tracking-tight text-neutral-900 dark:text-white">
@@ -305,7 +346,21 @@ export default function DashboardPage() {
           <p className="mt-1 text-sm text-neutral-500 dark:text-neutral-400">Your cashbook at a glance.</p>
         </div>
 
-        <FilterBar filters={filters} onChange={(next) => setSearchParams(toSearchParams(next))} />
+        {accounts.data && accounts.data.length === 0 && (
+          <section className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+            You don't have a financial account yet.{' '}
+            <Link to="/financial-accounts" className="font-medium underline underline-offset-2">
+              Create one
+            </Link>{' '}
+            to start adding transactions.
+          </section>
+        )}
+
+        <FilterBar
+          filters={filters}
+          accounts={accountList}
+          onChange={(next) => setSearchParams(toSearchParams(next))}
+        />
 
         {failed ? (
           <ErrorCard onRetry={() => setNonce((value) => value + 1)} />
@@ -319,9 +374,7 @@ export default function DashboardPage() {
                 <p className="mt-2 text-5xl font-semibold tracking-tight text-neutral-900 dark:text-white">
                   {formatCurrency(summary.data?.balance ?? 0)}
                 </p>
-                <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                  All time, as shown by your bank account
-                </p>
+                <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">{balanceSubtitle}</p>
               </section>
               <StatTile label="Spent" value={formatCompactCurrency(spentByPeriod)} sub={intervalLabel(filters)} />
               <StatTile
@@ -355,7 +408,7 @@ export default function DashboardPage() {
               <section className="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900 lg:col-span-3">
                 <h3 className="text-sm font-medium text-neutral-900 dark:text-white">Spent per month</h3>
                 <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                  Every month, regardless of the period filter.
+                  Every month for the selected accounts, regardless of the period filter.
                 </p>
                 <div className="mt-4">
                   <MonthlySpendChart rows={monthRows} />
@@ -375,7 +428,8 @@ export default function DashboardPage() {
                   <button
                     type="button"
                     onClick={() => setShowCreateForm((prev) => !prev)}
-                    className="rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                    disabled={accountList.length === 0}
+                    className="rounded-lg border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
                   >
                     {showCreateForm ? 'Hide form' : 'New transaction'}
                   </button>
@@ -434,6 +488,26 @@ export default function DashboardPage() {
                         ))}
                       </select>
                     </div>
+                    <div className="col-span-4 sm:col-span-2">
+                      <label className="block text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-1">
+                        Financial account
+                      </label>
+                      <select
+                        name="financialAccountId"
+                        value={selectedCreateAccountId ?? ''}
+                        onChange={(e) =>
+                          setCreateForm((prev) => ({ ...prev, financialAccountId: Number(e.target.value) }))
+                        }
+                        required
+                        className="w-full border border-neutral-300 rounded px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:border-neutral-800 dark:border-neutral-700 dark:bg-neutral-800 dark:text-white dark:focus:border-neutral-200"
+                      >
+                        {accountList.map((account) => (
+                          <option key={account.id} value={account.id}>
+                            {account.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                     <div>
                       <label className="block text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-1">
                         Date &amp; time
@@ -461,6 +535,7 @@ export default function DashboardPage() {
 
               <TransactionsTable
                 rows={tableRows}
+                accounts={accountList}
                 editingId={editingId}
                 editForm={editForm}
                 onEditFormChange={setEditForm}
@@ -473,7 +548,6 @@ export default function DashboardPage() {
             </section>
           </div>
         )}
-      </main>
     </div>
   )
 }

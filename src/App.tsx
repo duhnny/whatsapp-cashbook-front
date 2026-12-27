@@ -1,9 +1,11 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
 
+import AppShell from './components/AppShell'
 import { ProtectedRoute } from './components/ProtectedRoute'
 import { RedirectIfSignedIn } from './components/RedirectIfSignedIn'
 import { RequireWhatsappVerified } from './components/RequireWhatsappVerified'
 import DashboardPage from './pages/DashboardPage'
+import FinancialAccountsPage from './pages/FinancialAccountsPage'
 import HomePage from './pages/HomePage'
 import OnboardingPage from './pages/OnboardingPage'
 import SignInPage from './pages/SignInPage'
@@ -20,7 +22,10 @@ export default function App() {
       <Route element={<ProtectedRoute />}>
         <Route path="/onboarding" element={<OnboardingPage />} />
         <Route element={<RequireWhatsappVerified />}>
-          <Route path="/dashboard" element={<DashboardPage />} />
+          <Route element={<AppShell />}>
+            <Route path="/dashboard" element={<DashboardPage />} />
+            <Route path="/financial-accounts" element={<FinancialAccountsPage />} />
+          </Route>
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
