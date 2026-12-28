@@ -28,8 +28,8 @@ export default function AppShell() {
   }
 
   return (
-    <div className="flex min-h-svh flex-col bg-neutral-50 dark:bg-neutral-950 sm:flex-row">
-      <header className="flex items-center justify-between gap-4 border-b border-neutral-200 bg-white px-4 py-3 dark:border-neutral-800 dark:bg-neutral-900 sm:hidden">
+    <div className="flex h-svh flex-col overflow-hidden bg-neutral-50 dark:bg-neutral-950 sm:flex-row">
+      <header className="flex shrink-0 items-center justify-between gap-4 border-b border-neutral-200 bg-white px-4 py-3 dark:border-neutral-800 dark:bg-neutral-900 sm:hidden">
         <span className="text-sm font-semibold text-neutral-900 dark:text-white">WhatsApp Cashbook</span>
         <nav className="flex items-center gap-1" aria-label="Main navigation">
           <NavLink to="/dashboard" className={mobileLinkClass}>
@@ -48,7 +48,7 @@ export default function AppShell() {
         </nav>
       </header>
 
-      <aside className="hidden w-56 shrink-0 flex-col border-r border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900 sm:flex">
+      <aside className="hidden h-full w-56 shrink-0 flex-col border-r border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-900 sm:flex">
         <div className="px-5 py-5 text-base font-semibold text-neutral-900 dark:text-white">
           WhatsApp Cashbook
         </div>
@@ -71,7 +71,7 @@ export default function AppShell() {
         </div>
       </aside>
 
-      <main className="min-w-0 flex-1">
+      <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-6xl p-4 sm:p-6">
           <Outlet />
         </div>
