@@ -30,15 +30,6 @@ export interface ApiResponse<Path extends keyof ApiRoutes, Method extends Method
 }
 
 /**
- * `qs` has no syntax for an empty array — `key[]=` parses to `['']`. The backend
- * schema maps this sentinel back to `[]`, so "no accounts selected" can be sent
- * distinctly from "all accounts" (which omits the param).
- */
-const EMPTY_ARRAY_SENTINELS: Record<string, string> = {
-  financialAccounts: 'none',
-}
-
-/**
  * Serializes a query object the way the backend's `qs` parser expects it:
  * arrays as repeated keys (`categories=a&categories=b`), nested objects as
  * bracket keys (`dates[kind]=between&dates[start]=…`).
@@ -51,10 +42,6 @@ function encodeQuery(input: Record<string, unknown>): string {
       return
     }
     if (Array.isArray(value)) {
-      if (value.length === 0 && prefix in EMPTY_ARRAY_SENTINELS) {
-        parts.push(`${prefix}=${encodeURIComponent(EMPTY_ARRAY_SENTINELS[prefix])}`)
-        return
-      }
       value.forEach((item) => walk(`${prefix}[]`, item))
       return
     }

@@ -73,7 +73,9 @@ export function toApiQuery(filters: DashboardFilters): GetTransactionsSummaryReq
   }
 
   if (filters.accounts !== null) {
-    query.financialAccounts = filters.accounts
+    // qs cannot encode an empty array, so the contract models "none selected"
+    // as the literal 'none' (distinct from omitting the param = all accounts).
+    query.financialAccounts = filters.accounts.length === 0 ? 'none' : filters.accounts
   }
 
   if (filters.preset === 'custom') {
