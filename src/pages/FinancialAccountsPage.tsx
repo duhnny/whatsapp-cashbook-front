@@ -2,18 +2,21 @@ import { useEffect, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import { useAuth, useClerk, useUser } from '@clerk/react'
 
-import type { ListFinancialAccountsResponseBody } from '@duhnny/whatsapp-cashbook-api'
+import type { GetMeResponseBody, ListFinancialAccountsResponseBody } from '@duhnny/whatsapp-cashbook-api'
 
 import { Loading } from '../components/Loading'
 import {
   createFinancialAccount,
   deleteFinancialAccount,
+  getMe,
   listFinancialAccounts,
   updateFinancialAccount,
+  updateMe,
 } from '../lib/api'
 
 type AccountsData = Extract<ListFinancialAccountsResponseBody, { _tag: 'ok' }>['value']
 type Account = AccountsData[number]
+type MeData = Extract<GetMeResponseBody, { _tag: 'ok' }>['value']
 
 type LoadState<T> = { data?: T; loading: boolean; error: boolean }
 
@@ -40,7 +43,12 @@ export default function FinancialAccountsPage() {
   const navigate = useNavigate()
 
   const [accounts, setAccounts] = useState<LoadState<AccountsData>>({ loading: true, error: false })
+  const [defaultAccountId, setDefaultAccountId] = useState<number | null>(null)
   const [nonce, setNonce] = useState(0)
+
+  // Make-default action
+  const [settingDefaultId, setSettingDefaultId] = useState<number | null>(null)
+  const [defaultError, setDefaultError] = useState<string | null>(null)
 
   // Create form
   const [newName, setNewName] = useState('')
@@ -71,25 +79,34 @@ export default function FinancialAccountsPage() {
         return
       }
 
-      const response = await listFinancialAccounts(token)
+      const [accountsResponse, meResponse] = await Promise.all([
+        listFinancialAccounts(token),
+        getMe(token),
+      ])
       if (cancelled) {
         return
       }
 
-      if (
-        response.body._tag === 'err' &&
-        (response.body.error._tag === 'Unauthenticated' || response.body.error._tag === 'MalformedJWT')
-      ) {
+      const authFailed = [accountsResponse, meResponse].some(
+        (response) =>
+          response.body._tag === 'err' &&
+          (response.body.error._tag === 'Unauthenticated' || response.body.error._tag === 'MalformedJWT'),
+      )
+      if (authFailed) {
         await clerk.signOut()
         navigate('/sign-in')
         return
       }
 
+      const failed = accountsResponse.body._tag === 'err' || meResponse.body._tag === 'err'
       setAccounts(
-        response.body._tag === 'err'
-          ? { loading: false, error: true }
-          : { data: response.body.value, loading: false, error: false },
+        accountsResponse.body._tag === 'ok'
+          ? { data: accountsResponse.body.value, loading: false, error: failed }
+          : { loading: false, error: true },
       )
+
+      const me: MeData | null = meResponse.body._tag === 'ok' ? meResponse.body.value : null
+      setDefaultAccountId(me?.defaultFinancialAccountId ?? null)
     })
 
     return () => {
@@ -192,12 +209,37 @@ export default function FinancialAccountsPage() {
         return
       }
 
+      // The backend clears the user's default when its account is deleted
+      // (FK ON DELETE SET NULL); mirror that locally.
+      if (deletingAccount.id === defaultAccountId) {
+        setDefaultAccountId(null)
+      }
       setDeletingAccount(null)
       setNonce((n) => n + 1)
     } catch {
       setDeleteError('Could not delete the financial account. Try again.')
     } finally {
       setDeletePending(false)
+    }
+  }
+
+  const handleMakeDefault = async (id: number) => {
+    setSettingDefaultId(id)
+    setDefaultError(null)
+    try {
+      const token = await getToken()
+      const response = await updateMe(token, { defaultFinancialAccountId: id })
+
+      if (response.body._tag === 'err') {
+        setDefaultError(response.body.error.message ?? 'Could not set the default financial account.')
+        return
+      }
+
+      setDefaultAccountId(response.body.value.defaultFinancialAccountId ?? id)
+    } catch {
+      setDefaultError('Could not set the default financial account. Try again.')
+    } finally {
+      setSettingDefaultId(null)
     }
   }
 
@@ -296,6 +338,14 @@ export default function FinancialAccountsPage() {
             accounts.loading ? 'opacity-60' : ''
           }`}
         >
+          {defaultError && (
+            <p
+              className="border-b border-red-200 bg-red-50 px-6 py-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200"
+              role="alert"
+            >
+              {defaultError}
+            </p>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
@@ -368,29 +418,48 @@ export default function FinancialAccountsPage() {
                       ) : (
                         <>
                           <td className="px-6 py-3 font-medium text-neutral-900 dark:text-neutral-100">
-                            {account.name}
+                            <span className="inline-flex flex-wrap items-center gap-2">
+                              {account.name}
+                              {account.id === defaultAccountId && (
+                                <span className="rounded-full border border-neutral-300 bg-neutral-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-neutral-700 dark:border-neutral-600 dark:bg-neutral-800 dark:text-neutral-200">
+                                  Default
+                                </span>
+                              )}
+                            </span>
                           </td>
                           <td className="max-w-[50ch] truncate px-6 py-3 text-neutral-600 dark:text-neutral-300">
                             {account.description || <span className="text-neutral-400 dark:text-neutral-500">—</span>}
                           </td>
                           <td className="whitespace-nowrap px-6 py-3 text-right">
-                            <button
-                              type="button"
-                              onClick={() => startEdit(account)}
-                              className={secondaryButtonClass}
-                            >
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setDeleteError(null)
-                                setDeletingAccount(account)
-                              }}
-                              className={`${dangerButtonClass} ml-2`}
-                            >
-                              Delete
-                            </button>
+                            <span className="inline-flex flex-wrap justify-end gap-2">
+                              {account.id !== defaultAccountId && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleMakeDefault(account.id)}
+                                  disabled={settingDefaultId === account.id}
+                                  className={secondaryButtonClass}
+                                >
+                                  {settingDefaultId === account.id ? 'Saving…' : 'Make default'}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => startEdit(account)}
+                                className={secondaryButtonClass}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeleteError(null)
+                                  setDeletingAccount(account)
+                                }}
+                                className={dangerButtonClass}
+                              >
+                                Delete
+                              </button>
+                            </span>
                           </td>
                         </>
                       )}

@@ -6,6 +6,7 @@ import type {
   ListTransactionsRequestQuery,
   UpdateFinancialAccountRequestBody,
   UpdateTransactionRequestBody,
+  UpdateUserRequestBody,
 } from '@duhnny/whatsapp-cashbook-api'
 
 import { API_BASE_URL } from './env'
@@ -242,5 +243,29 @@ export const deleteFinancialAccount = (token: string | null, { id }: { id: numbe
   callApi('/financialAccounts/:id', {
     method: 'DELETE',
     params: { id },
+    token,
+  })
+
+/**
+ * GET /users/me
+ *
+ * Returns the signed-in user's profile, including `defaultFinancialAccountId`.
+ */
+export const getMe = (token: string | null) =>
+  callApi('/users/me', {
+    method: 'GET',
+    token,
+  })
+
+/**
+ * PUT /users/me
+ *
+ * Updates the signed-in user's profile. Currently only
+ * `defaultFinancialAccountId` (set to a number, or null to clear it).
+ */
+export const updateMe = (token: string | null, body: UpdateUserRequestBody) =>
+  callApi('/users/me', {
+    method: 'PUT',
+    body,
     token,
   })

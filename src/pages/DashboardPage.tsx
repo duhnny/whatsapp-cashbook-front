@@ -4,6 +4,7 @@ import { useAuth, useClerk, useUser } from '@clerk/react'
 
 import type {
   CreateTransactionRequestBody,
+  GetMeResponseBody,
   GetTransactionsSummaryResponseBody,
   ListFinancialAccountsResponseBody,
   ListTransactionsResponseBody,
@@ -21,6 +22,7 @@ import TransactionsTable, {
 import {
   createTransaction,
   deleteTransaction,
+  getMe,
   getTransactionsSummary,
   listFinancialAccounts,
   listTransactions,
@@ -33,6 +35,7 @@ import { intervalLabel, parseFilters, toApiQuery, toSearchParams } from '../lib/
 type SummaryData = Extract<GetTransactionsSummaryResponseBody, { _tag: 'ok' }>['value']
 type TransactionsData = Extract<ListTransactionsResponseBody, { _tag: 'ok' }>['value']
 type AccountsData = Extract<ListFinancialAccountsResponseBody, { _tag: 'ok' }>['value']
+type MeData = Extract<GetMeResponseBody, { _tag: 'ok' }>['value']
 
 type LoadState<T> = { data?: T; loading: boolean; error: boolean }
 
@@ -52,6 +55,7 @@ export default function DashboardPage() {
   const [summary, setSummary] = useState<LoadState<SummaryData>>({ loading: true, error: false })
   const [transactions, setTransactions] = useState<LoadState<TransactionsData>>({ loading: true, error: false })
   const [accounts, setAccounts] = useState<LoadState<AccountsData>>({ loading: true, error: false })
+  const [me, setMe] = useState<LoadState<MeData>>({ loading: true, error: false })
   const [nonce, setNonce] = useState(0)
 
   // Create transaction form
@@ -85,6 +89,7 @@ export default function DashboardPage() {
       setSummary((state) => ({ ...state, loading: true, error: false }))
       setTransactions((state) => ({ ...state, loading: true, error: false }))
       setAccounts((state) => ({ ...state, loading: true, error: false }))
+      setMe((state) => ({ ...state, loading: true, error: false }))
 
       const token = await getToken()
       if (cancelled) {
@@ -92,17 +97,18 @@ export default function DashboardPage() {
       }
 
       const query = toApiQuery(filters)
-      const [summaryResponse, listResponse, accountsResponse] = await Promise.all([
+      const [summaryResponse, listResponse, accountsResponse, meResponse] = await Promise.all([
         getTransactionsSummary(token, query),
         listTransactions(token, query),
         listFinancialAccounts(token),
+        getMe(token),
       ])
 
       if (cancelled) {
         return
       }
 
-      const authFailed = [summaryResponse, listResponse, accountsResponse].some(
+      const authFailed = [summaryResponse, listResponse, accountsResponse, meResponse].some(
         (response) =>
           response.body._tag === 'err' &&
           (response.body.error._tag === 'Unauthenticated' || response.body.error._tag === 'MalformedJWT'),
@@ -139,6 +145,11 @@ export default function DashboardPage() {
           ? { loading: false, error: true }
           : { data: accountsResponse.body.value, loading: false, error: false },
       )
+      setMe(
+        meResponse.body._tag === 'err'
+          ? { loading: false, error: true }
+          : { data: meResponse.body.value, loading: false, error: false },
+      )
     })
 
     return () => {
@@ -154,10 +165,14 @@ export default function DashboardPage() {
   }
 
   const accountList = useMemo(() => accounts.data ?? [], [accounts.data])
-  // A single selected account in the filter is the most likely target; fall back
-  // to the first account when the filter is "all" or empty.
+  // A single selected account in the filter is the most likely target; next
+  // comes the user's default account (if it still exists), then the first one.
   const defaultCreateAccountId =
-    filters.accounts !== null && filters.accounts.length === 1 ? filters.accounts[0] : (accountList[0]?.id ?? null)
+    filters.accounts !== null && filters.accounts.length === 1
+      ? filters.accounts[0]
+      : (accountList.find((account) => account.id === me.data?.defaultFinancialAccountId)?.id ??
+        accountList[0]?.id ??
+        null)
   const selectedCreateAccountId = createForm.financialAccountId ?? defaultCreateAccountId
 
   const handleCreateTransaction = async () => {
