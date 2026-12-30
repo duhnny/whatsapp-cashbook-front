@@ -1,19 +1,22 @@
 import { CATEGORIES, type Category } from '../../lib/categories'
 import { useChartTheme } from '../../lib/chartTheme'
 import type { DashboardFilters } from '../../lib/filters'
+import AccountFilter, { type AccountOption } from './AccountFilter'
 
 const controlClass =
   'rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100'
 
 interface FilterBarProps {
   filters: DashboardFilters
+  accounts: AccountOption[]
   onChange: (filters: DashboardFilters) => void
 }
 
-// One row above everything the filters scope: period first, then the category
-// chips. The donut ignores the category selection (it is the selector), so its
-// slices stay put while everything below re-renders against the same slice.
-export default function FilterBar({ filters, onChange }: FilterBarProps) {
+// One row above everything the filters scope: financial accounts first, then
+// the period, then the category chips. The donut ignores the category selection
+// (it is the selector), so its slices stay put while everything below re-renders
+// against the same slice.
+export default function FilterBar({ filters, accounts, onChange }: FilterBarProps) {
   const { colors } = useChartTheme()
 
   const toggleCategory = (category: Category) => {
@@ -25,6 +28,12 @@ export default function FilterBar({ filters, onChange }: FilterBarProps) {
 
   return (
     <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Dashboard filters">
+      <AccountFilter
+        accounts={accounts}
+        selected={filters.accounts}
+        onChange={(next) => onChange({ ...filters, accounts: next })}
+      />
+
       <select
         aria-label="Period"
         value={filters.preset}
